@@ -100,18 +100,26 @@
             box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.4);
         }
 
-        /* Loading Spinner */
-        .loader {
-            border: 2px solid #f3f3f3; /* Light grey */
-            border-top: 2px solid #4f46e5; /* Indigo */
-            border-radius: 50%;
-            width: 16px;
-            height: 16px;
-            animation: spin 1s linear infinite;
+        /* Add spacing between list items */
+        .prose-lg li {
+            margin-bottom: 0.75rem; /* 12px */
         }
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
+        .prose-lg li:last-child {
+            margin-bottom: 0; /* No space after the last item in a list */
+        }
+
+        /* Style for the highlighted word */
+        .speech-highlight {
+            background-color: #fef9c3; /* yellow-100 */
+            color: #713f12; /* amber-900 */
+            border-radius: 3px;
+            padding: 0 2px;
+            transition: background-color 0.1s ease-in-out, color 0.1s ease-in-out;
+        }
+        
+        /* Ensure spans are treated as words */
+        #text-content span.word {
+            display: inline-block; /* Helps with rendering */
         }
     </style>
 </head>
@@ -133,17 +141,16 @@
                     </svg>
                     <!-- Pause Icon -->
                     <svg id="pause-icon" class="w-8 h-8 hidden" fill="currentColor" viewBox="0 0 20 20">
-                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h1a1 1 0 001-1V8a1 1 0 00-1-1H8zM12 8a1 1 0 01-1-1h-1a1 1 0 110 2h1a1 1 0 011 1v2a1 1 0 11-2 0V9a1 1 0 01-1-1H8a1 1 0 000 2h1v2a1 1 0 102 0V9a1 1 0 011-1h1a1 1 0 100-2h-1a1 1 0 01-1 1z" clip-rule="evenodd" />
-                        <path d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h1a1 1 0 001-1V8a1 1 0 00-1-1H8zM12 8a1 1 0 01-1-1h-1a1 1 0 110 2h1a1 1 0 011 1v2a1 1 0 11-2 0V9a1 1 0 01-1-1H8a1 1 0 000 2h1v2a1 1 0 102 0V9a1 1 0 011-1h1a1 1 0 100-2h-1a1 1 0 01-1 1z"/>
                         <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h1a1 1 0 001-1V8a1 1 0 00-1-1H8zm4 0a1 1 0 00-1 1v4a1 1 0 001 1h1a1 1 0 001-1V8a1 1 0 00-1-1h-1z" clip-rule="evenodd" />
                     </svg>
-                    <!-- Loading Icon -->
+                    <!-- Loading Icon (no longer used for API, but kept for structure) -->
                     <div id="loading-spinner" class="loader hidden"></div>
                 </button>
 
                 <div class="flex-1 ml-5">
                     <div id="status-message" class="text-sm font-medium text-gray-700">Ready to play</div>
                     <div class="mt-2">
+                        <label for="speed-slider" class="sr-only">Speed</label>
                         <input type="range" id="speed-slider" min="0.5" max="2" value="1" step="0.25" class="w-full">
                         <div class="flex justify-between text-xs text-gray-500 mt-1">
                             <span>0.5x</span>
@@ -151,12 +158,22 @@
                             <span>2.0x</span>
                         </div>
                     </div>
+                    <!-- New Voice Selection Dropdown -->
+                    <div class="mt-3">
+                        <label for="voice-select" class="block text-xs font-medium text-gray-500 mb-1">Select Voice:</label>
+                        <select id="voice-select" class="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 text-sm py-2 px-3">
+                            <option value="">Loading voices...</option>
+                        </select>
+                    </div>
                 </div>
             </div>
         </div>
 
         <!-- Text Content -->
+        <!-- The JS will parse this content and wrap words in <span> tags -->
         <div id="text-content" class="prose prose-lg max-w-none text-gray-800">
+            <p>Here are Vickie's questions for her doctor.</p>
+
             <h2>Urgent Questions</h2>
             <p>For the Primary Care Doctor or Vascular Specialist</p>
             
@@ -187,7 +204,7 @@
 
             <h3>Regarding Follow-ups:</h3>
             <ul>
-                <li>I was referred for testing for anxiety and ADHD. What were the results, and what do we do next?</li>
+                <li>At my August visit, we talked about a referral for psychiatric testing for anxiety. What is the status of that referral, and what are the next steps?</li>
                 <li>I have chronic joint pain that stops me from exercising. Can we look into what's causing this pain?</li>
                 <li>Could pain management or physical therapy help me move better?</li>
             </ul>
@@ -211,266 +228,344 @@
 
     <script>
         document.addEventListener('DOMContentLoaded', () => {
-            // Audio elements and state
-            let audioContext;
-            let audioBuffer = null;
-            let audioSource = null;
-            let isPlaying = false;
-            let isGenerating = false;
-            let playbackRate = 1.0;
-            let pauseOffset = 0;
-            let startTime = 0;
-            let sampleRate = 24000; // Default, will be confirmed by API
+            if (!('speechSynthesis' in window)) {
+                alert('Sorry, your browser does not support text-to-speech.');
+                return;
+            }
 
-            // DOM elements
+            // --- State Variables ---
+            let utteranceQueue = [];
+            let currentUtteranceIndex = 0;
+            let isSpeaking = false;
+            let isPaused = false;
+            let playbackRate = 1.0;
+            let currentHighlightedSpan = null;
+            let currentWordSpans = [];
+            let availableVoices = [];
+            let selectedVoice = null;
+
+            // --- DOM Elements ---
             const playPauseButton = document.getElementById('play-pause-button');
             const playIcon = document.getElementById('play-icon');
             const pauseIcon = document.getElementById('pause-icon');
-            const loadingSpinner = document.getElementById('loading-spinner');
             const speedSlider = document.getElementById('speed-slider');
             const speedLabel = document.getElementById('speed-label');
             const statusMessage = document.getElementById('status-message');
             const textContent = document.getElementById('text-content');
+            const voiceSelect = document.getElementById('voice-select');
+
+            // --- Initialization ---
+            // Populate voices first, as it can be asynchronous
+            populateVoiceList();
+            if (speechSynthesis.onvoiceschanged !== undefined) {
+                speechSynthesis.onvoiceschanged = populateVoiceList;
+            }
+            prepareTextContent();
+            createUtterances();
 
             // --- Event Listeners ---
             playPauseButton.addEventListener('click', togglePlayPause);
             speedSlider.addEventListener('input', handleSpeedChange);
+            voiceSelect.addEventListener('change', handleVoiceChange);
+            // Stop speech if the user closes the page
+            window.addEventListener('beforeunload', () => {
+                speechSynthesis.cancel();
+            });
 
             // --- Core Functions ---
 
-            function initAudioContext() {
-                if (!audioContext) {
-                    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            /**
+             * Populates the voice selection dropdown.
+             */
+            function populateVoiceList() {
+                availableVoices = speechSynthesis.getVoices();
+                voiceSelect.innerHTML = ''; // Clear existing options
+
+                const englishVoices = availableVoices.filter(voice => voice.lang.startsWith('en-'));
+
+                if (availableVoices.length === 0) {
+                     // This can happen if voices are not loaded yet.
+                     // The onvoiceschanged event will re-run this.
+                    voiceSelect.innerHTML = '<option value="">Loading voices...</option>';
+                    return;
                 }
-                if (audioContext.state === 'suspended') {
-                    audioContext.resume();
-                }
-            }
-            
-            async function togglePlayPause() {
-                initAudioContext(); // Initialize or resume context on user interaction
-
-                if (isGenerating) return; // Don't do anything if audio is loading
-
-                if (isPlaying) {
-                    pauseAudio();
-                } else {
-                    if (audioBuffer) {
-                        playAudio();
-                    } else {
-                        // First play, need to generate audio
-                        await generateAudio();
-                        if (audioBuffer) {
-                            playAudio();
-                        }
-                    }
-                }
-            }
-
-            function playAudio() {
-                if (isPlaying || !audioBuffer) return;
-
-                audioSource = audioContext.createBufferSource();
-                audioSource.buffer = audioBuffer;
-                audioSource.playbackRate.value = playbackRate;
-                audioSource.connect(audioContext.destination);
-
-                audioSource.onended = () => {
-                    if (isPlaying) { // Only reset if it ended naturally, not via pause
-                        isPlaying = false;
-                        pauseOffset = 0;
-                        updateUI(false, false, 'Finished. Replay?');
-                    }
-                };
-
-                audioSource.start(0, pauseOffset);
-                startTime = audioContext.currentTime - pauseOffset;
-                isPlaying = true;
-                updateUI(true, false, 'Playing...');
-            }
-
-            function pauseAudio() {
-                if (!isPlaying || !audioSource) return;
                 
-                audioSource.stop(); // This triggers the 'onended' event
-                pauseOffset = audioContext.currentTime - startTime;
-                isPlaying = false;
-                updateUI(false, false, 'Paused');
+                if (englishVoices.length === 0) {
+                    const option = document.createElement('option');
+                    option.textContent = 'No English voices found';
+                    option.disabled = true;
+                    voiceSelect.appendChild(option);
+                    return;
+                }
+                
+                // Add a default "auto" option
+                const defaultOption = document.createElement('option');
+                defaultOption.textContent = 'Default (Browser Auto)';
+                defaultOption.value = 'default';
+                voiceSelect.appendChild(defaultOption);
+                selectedVoice = null; // Start with default
+
+                let defaultVoiceSelected = false;
+                englishVoices.forEach(voice => {
+                    const option = document.createElement('option');
+                    option.textContent = `${voice.name} (${voice.lang})`;
+                    option.value = voice.name;
+                    
+                    // Try to auto-select a more "natural" sounding default if available
+                    if (!defaultVoiceSelected && (voice.name.includes('Google') || voice.name.includes('David') || voice.name.includes('Samantha') || voice.name.includes('Zira') || voice.name.includes('Microsoft'))) {
+                        option.selected = true;
+                        selectedVoice = voice;
+                        defaultVoiceSelected = true;
+                    }
+                    voiceSelect.appendChild(option);
+                });
+                
+                // If no "natural" voice was found, just use the first available one
+                if (!defaultVoiceSelected && englishVoices.length > 0) {
+                     // keep the "Default (Browser Auto)" selected
+                }
+            }
+
+            /**
+             * Wraps each word in the text content with a span for highlighting
+             * and stores word spans on the element.
+             */
+            function prepareTextContent() {
+                const elementsToSpeak = textContent.querySelectorAll('h2, h3, p, li');
+                
+                elementsToSpeak.forEach(el => {
+                    const text = el.textContent;
+                    if (!text) return;
+                    
+                    let charCounter = 0;
+                    const wordSpans = [];
+                    
+                    // Split text into words, preserving spaces
+                    const wordsAndSpaces = text.split(/(\s+)/);
+                    
+                    // Clear the element's current content
+                    el.innerHTML = '';
+                    
+                    wordsAndSpaces.forEach(part => {
+                        if (part.trim().length > 0) {
+                            // It's a word
+                            const span = document.createElement('span');
+                            span.textContent = part;
+                            span.className = 'word';
+                            span.dataset.charStart = charCounter;
+                            el.appendChild(span);
+                            wordSpans.push(span);
+                            charCounter += part.length;
+                        } else {
+                            // It's whitespace
+                            el.appendChild(document.createTextNode(part));
+                            charCounter += part.length;
+                        }
+                    });
+                    
+                    // Store the word spans on the element for the utterance
+                    el.wordSpans = wordSpans;
+                });
+            }
+
+
+            /**
+             * Creates SpeechSynthesisUtterance objects for each text element
+             * and configures their event handlers.
+             */
+            function createUtterances() {
+                const elementsToSpeak = textContent.querySelectorAll('h2, h3, p, li');
+                elementsToSpeak.forEach(el => {
+                    const text = el.textContent;
+                    if (text.trim().length === 0) return;
+
+                    const utterance = new SpeechSynthesisUtterance(text);
+                    if (selectedVoice) {
+                        utterance.voice = selectedVoice;
+                    }
+                    utterance.rate = playbackRate;
+                    utterance.element = el; // Link utterance to its DOM element
+                    utterance.wordSpans = el.wordSpans; // Get spans from the element
+
+                    utterance.onstart = handleUtteranceStart;
+                    utterance.onboundary = handleWordBoundary;
+                    utterance.onend = handleUtteranceEnd;
+                    utterance.onerror = handleUtteranceError;
+
+                    utteranceQueue.push(utterance);
+                });
+            }
+
+            function togglePlayPause() {
+                if (!isSpeaking) {
+                    // --- Start speaking from the beginning ---
+                    isSpeaking = true;
+                    isPaused = false;
+                    currentUtteranceIndex = 0;
+                    speakNextUtterance();
+                    updateUI(true, 'Playing...');
+                } else if (isPaused) {
+                    // --- Resume speech ---
+                    isPaused = false;
+                    speechSynthesis.resume();
+                    updateUI(true, 'Playing...');
+                } else {
+                    // --- Pause speech ---
+                    isPaused = true;
+                    speechSynthesis.pause();
+                    updateUI(false, 'Paused');
+                }
+            }
+
+            function speakNextUtterance() {
+                removeHighlight(); // Clear last highlight
+
+                if (currentUtteranceIndex >= utteranceQueue.length) {
+                    // --- Finished all utterances ---
+                    resetSpeech();
+                    return;
+                }
+
+                const utterance = utteranceQueue[currentUtteranceIndex];
+                utterance.rate = playbackRate; // Apply current speed
+                if (selectedVoice) {
+                    utterance.voice = selectedVoice; // Apply current voice
+                }
+                speechSynthesis.speak(utterance);
             }
 
             function handleSpeedChange() {
                 playbackRate = parseFloat(speedSlider.value);
                 speedLabel.textContent = `${playbackRate.toFixed(1)}x`;
 
-                if (isPlaying && audioSource) {
-                    audioSource.playbackRate.value = playbackRate;
+                // If currently speaking, stop and restart the current sentence
+                // to apply the new rate immediately.
+                if (isSpeaking && !isPaused) {
+                    isSpeaking = false; // Prevent onend from chaining
+                    speechSynthesis.cancel();
+                    isSpeaking = true; // Restore state
+                    speakNextUtterance(); // Re-speak the *current* utterance
+                }
+            }
+            
+            function handleVoiceChange(event) {
+                const selectedName = event.target.value;
+                if (selectedName === 'default') {
+                    selectedVoice = null;
+                } else {
+                    selectedVoice = availableVoices.find(voice => voice.name === selectedName);
+                }
+                
+                // If speaking, restart the current utterance to apply the new voice
+                if (isSpeaking && !isPaused) {
+                    isSpeaking = false; // Prevent onend from chaining
+                    speechSynthesis.cancel();
+                    isSpeaking = true; // Restore state
+                    speakNextUtterance(); // Re-speak the *current* utterance
                 }
             }
 
-            // --- UI Update Function ---
+            // --- Event Handlers for SpeechSynthesisUtterance ---
 
-            function updateUI(playing, loading, message) {
-                isPlaying = playing;
-                isGenerating = loading;
+            function handleUtteranceStart(event) {
+                isPaused = false;
+                updateUI(true, 'Playing...');
+                currentWordSpans = event.target.wordSpans || [];
+                
+                // Auto-scroll to the element being spoken
+                event.target.element.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'center'
+                });
+            }
 
-                // Icons
-                playIcon.classList.toggle('hidden', playing || loading);
-                pauseIcon.classList.toggle('hidden', !playing || loading);
-                loadingSpinner.classList.toggle('hidden', !loading);
+            function handleWordBoundary(event) {
+                if (!isSpeaking || isPaused) return;
 
-                // Button state
-                playPauseButton.disabled = loading;
-                playPauseButton.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+                const charIndex = event.charIndex;
+                removeHighlight();
+                
+                let spanToHighlight = null;
 
-                // Status message
+                // Find the word span that corresponds to the charIndex
+                for (let i = 0; i < currentWordSpans.length; i++) {
+                    const span = currentWordSpans[i];
+                    const start = parseInt(span.dataset.charStart, 10);
+                    
+                    if (start <= charIndex) {
+                        spanToHighlight = span;
+                    } else {
+                        break; // We've gone past the current word
+                    }
+                }
+
+                if (spanToHighlight) {
+                    spanToHighlight.classList.add('speech-highlight');
+                    currentHighlightedSpan = spanToHighlight;
+                    
+                    // Optional: scroll to the word if it's off-screen
+                    // This can be jarring, 'nearest' is a good compromise
+                    spanToHighlight.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'nearest'
+                    });
+                }
+            }
+
+            function handleUtteranceEnd(event) {
+                removeHighlight();
+                
+                if (isSpeaking) {
+                    currentUtteranceIndex++;
+                    speakNextUtterance();
+                }
+            }
+
+            function handleUtteranceError(event) {
+                console.error('Speech synthesis error:', event.error);
+                resetSpeech();
+                updateUI(false, 'An error occurred.');
+            }
+
+            // --- Utility Functions ---
+
+            function resetSpeech() {
+                isSpeaking = false; // <-- Must be first
+                isPaused = false;
+                currentUtteranceIndex = 0;
+                speechSynthesis.cancel(); // Clear any pending speech
+                removeHighlight();
+                updateUI(false, 'Finished. Replay?');
+            }
+
+            function removeHighlight() {
+                if (currentHighlightedSpan) {
+                    currentHighlightedSpan.classList.remove('speech-highlight');
+                    currentHighlightedSpan = null;
+                }
+            }
+
+            function updateUI(speaking, message) {
+                playIcon.classList.toggle('hidden', speaking);
+                pauseIcon.classList.toggle('hidden', !speaking);
+                
+                if (speaking) {
+                    playPauseButton.setAttribute('aria-label', 'Pause');
+                } else {
+                    playPauseButton.setAttribute('aria-label', 'Play');
+                }
+                
                 if (message) {
                     statusMessage.textContent = message;
                 }
             }
-
-            // --- Audio Generation (API Call) ---
-
-            async function generateAudio() {
-                updateUI(false, true, 'Generating audio...');
-
-                const textToSpeak = "Here are Vickie's questions for her doctor. " + textContent.innerText;
-                const apiKey = ""; // API key is handled by the environment
-                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
-
-                const payload = {
-                    contents: [{
-                        parts: [{ text: `Say clearly: ${textToSpeak}` }]
-                    }],
-                    generationConfig: {
-                        responseModalities: ["AUDIO"],
-                        speechConfig: {
-                            voiceConfig: {
-                                // Kore is a clear, firm voice
-                                prebuiltVoiceConfig: { voiceName: "Kore" } 
-                            }
-                        }
-                    },
-                    model: "gemini-2.5-flash-preview-tts"
-                };
-
-                try {
-                    const result = await fetchWithBackoff(apiUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
-
-                    const part = result?.candidates?.[0]?.content?.parts?.[0];
-                    const audioData = part?.inlineData?.data;
-                    const mimeType = part?.inlineData?.mimeType;
-
-                    if (audioData && mimeType && mimeType.startsWith("audio/")) {
-                        // Extract sample rate from mimeType (e.g., "audio/L16; rate=24000")
-                        const rateMatch = mimeType.match(/rate=(\d+)/);
-                        if (rateMatch && rateMatch[1]) {
-                            sampleRate = parseInt(rateMatch[1], 10);
-                        }
-                        
-                        const pcmData = base64ToArrayBuffer(audioData);
-                        const pcm16 = new Int16Array(pcmData);
-                        const wavBlob = pcmToWav(pcm16, sampleRate);
-                        
-                        const wavArrayBuffer = await wavBlob.arrayBuffer();
-                        audioBuffer = await audioContext.decodeAudioData(wavArrayBuffer);
-                        
-                        pauseOffset = 0; // Reset pause offset
-                        updateUI(false, false, 'Audio ready. Press Play.');
-                    } else {
-                        throw new Error('Invalid audio data received from API.');
-                    }
-                } catch (error) {
-                    console.error('Error generating audio:', error);
-                    updateUI(false, false, 'Error generating audio. Try again.');
-                    audioBuffer = null;
-                }
-            }
-
-            async function fetchWithBackoff(url, options, retries = 3, delay = 1000) {
-                for (let i = 0; i < retries; i++) {
-                    try {
-                        const response = await fetch(url, options);
-                        if (!response.ok) {
-                            throw new Error(`HTTP error! status: ${response.status}`);
-                        }
-                        return await response.json();
-                    } catch (error) {
-                        console.error(`Attempt ${i + 1} failed:`, error);
-                        if (i < retries - 1) {
-                            await new Promise(res => setTimeout(res, delay));
-                            delay *= 2; // Exponential backoff
-                        } else {
-                            throw error; // Rethrow last error
-                        }
-                    }
-                }
-            }
-
-            // --- Helper Functions ---
-
-            function base64ToArrayBuffer(base64) {
-                const binaryString = window.atob(base64);
-                const len = binaryString.length;
-                const bytes = new Uint8Array(len);
-                for (let i = 0; i < len; i++) {
-                    bytes[i] = binaryString.charCodeAt(i);
-                }
-                return bytes.buffer;
-            }
-
-            /**
-             * Converts raw PCM data (Int16Array) into a WAV file Blob.
-             * API returns 1-channel (mono) 16-bit PCM.
-             */
-            function pcmToWav(pcmData, sampleRate) {
-                const numChannels = 1;
-                const bitsPerSample = 16;
-                const bytesPerSample = bitsPerSample / 8;
-                const dataSize = pcmData.length * bytesPerSample;
-                
-                // 44 bytes for the WAV header
-                const buffer = new ArrayBuffer(44 + dataSize);
-                const view = new DataView(buffer);
-
-                // RIFF chunk
-                writeString(view, 0, 'RIFF');
-                view.setUint32(4, 36 + dataSize, true); // (file size - 8)
-                writeString(view, 8, 'WAVE');
-                
-                // fmt chunk
-                writeString(view, 12, 'fmt ');
-                view.setUint32(16, 16, true); // PCM chunk size
-                view.setUint16(20, 1, true); // 1 = PCM
-                view.setUint16(22, numChannels, true);
-                view.setUint32(24, sampleRate, true);
-                view.setUint32(28, sampleRate * numChannels * bytesPerSample, true); // byteRate
-                view.setUint16(32, numChannels * bytesPerSample, true); // blockAlign
-                view.setUint16(34, bitsPerSample, true);
-                
-                // data chunk
-                writeString(view, 36, 'data');
-                view.setUint32(40, dataSize, true);
-
-                // Write PCM data
-                for (let i = 0; i < pcmData.length; i++) {
-                    view.setInt16(44 + i * 2, pcmData[i], true);
-                }
-
-                return new Blob([view], { type: 'audio/wav' });
-            }
-
-            function writeString(view, offset, string) {
-                for (let i = 0; i < string.length; i++) {
-                    view.setUint8(offset + i, string.charCodeAt(i));
-                }
-            }
-
         });
     </script>
 </body>
 </html>
+
+
+
+
+
 
